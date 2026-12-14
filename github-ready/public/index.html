@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI Cost Tracker</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  .chart-container { position: relative; height: 300px; }
+  .tab-btn { @apply px-4 py-2 rounded-t-lg font-medium transition; }
+  .tab-btn.active { @apply bg-blue-600 text-white; }
+  .tab-btn:not(.active) { @apply bg-gray-100 text-gray-700 hover:bg-gray-200; }
+  .modal { @apply fixed inset-0 bg-black/50 flex items-center justify-center z-50 hidden; }
+  .modal.show { @apply flex; }
+  .modal-content { @apply bg-white rounded-xl p-6 w-full max-w-3xl max-h-[80vh] overflow-auto; }
+  input, select { @apply border rounded px-3 py-2 w-full; }
+  .btn { @apply px-4 py-2 rounded font-medium transition; }
+  .btn-primary { @apply bg-blue-600 text-white hover:bg-blue-700; }
+  .btn-danger { @apply bg-red-600 text-white hover:bg-red-700; }
+  .btn-secondary { @apply bg-gray-200 text-gray-800 hover:bg-gray-300; }
+  .monospace { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+</style>
+</head>
+<body class="bg-gray-50 min-h-screen">
+<div class="max-w-7xl mx-auto p-4 sm:p-6 lg:p-8">
+
+  <!-- Header + Command Box -->
+  <div class="mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <h1 class="text-2xl font-bold text-gray-900">AI Cost Tracker</h1>
+    <div class="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
+      <input id="cmdInput" type="text" placeholder="Comando: import, test-key &lt;alias&gt;, recalc, help" class="flex-1 monospace text-sm" />
+      <button id="cmdBtn" class="btn btn-primary">Executar</button>
+      <pre id="cmdOutput" class="hidden bg-gray-900 text-green-300 p-3 rounded text-sm max-h-40 overflow-auto"></pre>
+    </div>
+  </div>
+
+  <!-- USD/BRL Rate -->
+  <div class="mb-4 flex items-center gap-4">
+    <label class="text-sm text-gray-700">Cotação USD→BRL:</label>
+    <input id="usdbrl" type="number" step="0.01" min="0.01" class="w-32" />
+    <span id="usdbrlSaved" class="text-xs text-green-600 hidden">Salvo!</span>
+  </div>
+
+  <!-- Totals Cards -->
+  <div class="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-6" id="totals">
+    <div class="bg-white rounded-xl p-4 shadow-sm"><div class="text-sm text-gray-500">Total US$</div><div id="totalUsd" class="text-2xl font-bold text-green-700">$0.00</div></div>
+    <div class="bg-white rounded-xl p-4 shadow-sm"><div class="text-sm text-gray-500">Total R$</div><div id="totalBrl" class="text-2xl font-bold text-green-700">R$ 0,00</div></div>
+    <div class="bg-white rounded-xl p-4 shadow-sm"><div class="text-sm text-gray-500">Tokens</div><div id="totalTokens" class="text-2xl font-bold text-blue-700">0</div></div>
+    <div class="bg-white rounded-xl p-4 shadow-sm"><div class="text-sm text-gray-500">Chamadas</div><div id="totalCalls" class="text-2xl font-bold text-purple-700">0</div></div>
+  </div>
+
+  <!-- Filters -->
+  <div class="mb-4 flex flex-wrap gap-2">
+    <button data-range="today" class="tab-btn active">Hoje</button>
+    <button data-range="7d" class="tab-btn">7 dias</button>
+    <button data-range="30d" class="tab-btn">30 dias</button>
+    <button data-range="all" class="tab-btn">Tudo</button>
+  </div>
+
+  <!-- Tabs: Provider / Model / Key -->
+  <div class="mb-4 flex flex-wrap gap-2" id="tabs">
+    <button data-tab="provider" class="tab-btn active">Por Provedor</button>
+    <button data-tab="model" class="tab-btn">Por Modelo</button>
+    <button data-tab="key" class="tab-btn">Por Chave</button>
+  </div>
+
+  <!-- Tables Container -->
+  <div class="bg-white rounded-xl shadow-sm overflow-hidden mb-6">
+    <div class="overflow-x-auto">
+      <table class="w-full text-sm" id="dataTable">
+        <thead class="bg-gray-50"><tr id="tableHead"><th class="px-4 py-3 text-left font-medium">Item</th><th class="px-4 py-3 text-right font-medium">Chamadas</th><th class="px-4 py-3 text-right font-medium">Tokens</th><th class="px-4 py-3 text-right font-medium">US$</th></tr></thead>
+        <tbody id="tableBody" class="divide-y divide-gray-100"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Chart -->
+  <div class="bg-white rounded-xl shadow-sm p-4 mb-6">
+    <div class="chart-container"><canvas id="dailyChart"></canvas></div>
+  </div>
+
+  <!-- Pricing Modal -->
+  <div id="pricingModal" class="modal">
+    <div class="modal-content">
+      <div class="flex justify-between items-center mb-4"><h2 class="text-xl font-bold">Tabela de Preços (US$ / 1M tokens)</h2><button onclick="closeModal('pricingModal')" class="text-gray-500 hover:text-gray-700 text-2xl">&times;</button></div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm"><thead class="bg-gray-50"><tr><th class="px-4 py-2 text-left">Provedor/Modelo</th><th class="px-4 py-2 text-right">Entrada</th><th class="px-4 py-2 text-right">Saída</th><th class="px-4 py-2"></th></tr></thead><tbody id="pricingBody"></tbody></table>
+      </div>
+      <div class="mt-4 flex gap-2"><button class="btn btn-primary" onclick="addPricingRow()">+ Adicionar</button><button class="btn btn-secondary" onclick="closeModal('pricingModal')">Fechar</button><button class="btn btn-primary" onclick="savePricing()">Salvar</button></div>
+    </div>
+  </div>
+  <button class="btn btn-secondary mb-6" onclick="openModal('pricingModal')">Editar Preços</button>
+
+  <!-- Keys Modal -->
+  <div id="keysModal" class="modal">
+    <div class="modal-content">
+      <div class="flex justify-between items-center mb-4"><h2 class="text-xl font-bold">Chaves de API</h2><button onclick="closeModal('keysModal')" class="text-gray-500 hover:text-gray-700 text-2xl">&times;</button></div>
+      <div class="mb-4 p-4 bg-gray-50 rounded-lg">
+        <h3 class="font-medium mb-2">Adicionar chave NVIDIA NIM</h3>
+        <div class="grid gap-2 sm:grid-cols-2"><input id="nvidiaAlias" placeholder="Apelido (ex: nvidia-main)"><input id="nvidiaKey" placeholder="Chave (nvapi-...)"></div>
+        <button class="btn btn-primary mt-2" onclick="addNvidiaKey()">Adicionar NVIDIA</button>
+      </div>
+      <div class="mb-4 p-4 bg-gray-50 rounded-lg">
+        <h3 class="font-medium mb-2">Adicionar outra IA (OpenAI-compatible)</h3>
+        <div class="grid gap-2 sm:grid-cols-3"><input id="customAlias" placeholder="Apelido"><input id="customBaseUrl" placeholder="Base URL (ex: https://api.openai.com/v1)"><input id="customKey" placeholder="Chave"></div>
+        <button class="btn btn-primary mt-2" onclick="addCustomKey()">Adicionar</button>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm"><thead class="bg-gray-50"><tr><th class="px-4 py-2 text-left">Apelido</th><th class="px-4 py-2 text-left">Provedor</th><th class="px-4 py-2 text-left">Últimos 4</th><th class="px-4 py-2 text-center">Ativa</th><th class="px-4 py-2 text-center">Default</th><th class="px-4 py-2 text-center">Testar</th><th class="px-4 py-2"></th></tr></thead><tbody id="keysBody"></tbody></table>
+      </div>
+      <button class="btn btn-secondary mt-4" onclick="closeModal('keysModal')">Fechar</button>
+    </div>
+  </div>
+  <button class="btn btn-secondary mb-6" onclick="openModal('keysModal')">Gerenciar Chaves</button>
+
+</div>
+
+<script>
+// ==== STATE ====
+let currentRange = 'today';
+let currentTab = 'provider';
+let pricingData = {};
+let keysData = {};
+let usdbrl = parseFloat(localStorage.getItem('usdbrl')) || 5.5;
+let dailyChart = null;
+
+// ==== INIT ====
+document.getElementById('usdbrl').value = usdbrl;
+document.getElementById('usdbrl').addEventListener('change', e => { usdbrl = parseFloat(e.target.value) || 5.5; localStorage.setItem('usdbrl', usdbrl); showSaved(); refresh(); });
+document.querySelectorAll('[data-range]').forEach(b => b.addEventListener('click', e => { currentRange = e.target.dataset.range; setActiveFilter(e.target); refresh(); }));
+document.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', e => { currentTab = e.target.dataset.tab; setActiveTab(e.target); renderTable(); }));
+document.getElementById('cmdBtn').addEventListener('click', runCommand);
+document.getElementById('cmdInput').addEventListener('keydown', e => { if (e.key === 'Enter') runCommand(); });
+
+loadPricing();
+loadKeys();
+refresh();
+
+// ==== API ====
+async function api(path, options = {}) {
+  const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...options });
+  if (!res.ok) throw new Error((await res.json()).error || res.statusText);
+  return res.json();
+}
+async function getStats() { return api(`/api/stats?range=${currentRange}`); }
+async function loadPricing() { pricingData = await api('/api/pricing'); }
+async function loadKeys() { keysData = await api('/api/keys'); renderKeysTable(); }
+async function savePricing() {
+  const rows = document.querySelectorAll('#pricingBody tr');
+  for (const row of rows) {
+    const pm = row.dataset.pm;
+    const input = row.querySelector('.price-input').value;
+    const output = row.querySelector('.price-output').value;
+    await api('/api/pricing', { method: 'POST', body: JSON.stringify({ provider_model: pm, input: input ? parseFloat(input) : null, output: output ? parseFloat(output) : null }) });
+  }
+  await loadPricing();
+  closeModal('pricingModal');
+  refresh();
+}
+async function runCommand() {
+  const cmd = document.getElementById('cmdInput').value.trim();
+  if (!cmd) return;
+  const out = document.getElementById('cmdOutput');
+  out.classList.remove('hidden');
+  out.textContent = 'Executando...';
+  try {
+    const res = await api('/api/command', { method: 'POST', body: JSON.stringify({ cmd }) });
+    out.textContent = res.output || JSON.stringify(res, null, 2);
+    if (cmd.startsWith('import')) { await loadPricing(); await loadKeys(); refresh(); }
+  } catch (e) { out.textContent = 'Erro: ' + e.message; }
+}
+
+// ==== RENDER ====
+function refresh() {
+  getStats().then(data => {
+    renderTotals(data);
+    renderTable(data);
+    renderChart(data.daily);
+  });
+}
+function renderTotals(d) {
+  document.getElementById('totalUsd').textContent = '$' + (d.total_cost_usd || 0).toFixed(4);
+  document.getElementById('totalBrl').textContent = 'R$ ' + ((d.total_cost_usd || 0) * usdbrl).toLocaleString('pt-BR', { minimumFractionDigits: 2 });
+  document.getElementById('totalTokens').textContent = (d.total_tokens || 0).toLocaleString('pt-BR');
+  document.getElementById('totalCalls').textContent = (d.total_calls || 0).toLocaleString('pt-BR');
+}
+function renderTable(data) {
+  const source = currentTab === 'provider' ? data.by_provider : currentTab === 'model' ? data.by_model : data.by_key;
+  const head = document.getElementById('tableHead');
+  const body = document.getElementById('tableBody');
+  head.innerHTML = `<th class="px-4 py-3 text-left font-medium">${currentTab === 'key' ? 'Chave' : currentTab === 'model' ? 'Modelo' : 'Provedor'}</th><th class="px-4 py-3 text-right font-medium">Chamadas</th><th class="px-4 py-3 text-right font-medium">Tokens</th><th class="px-4 py-3 text-right font-medium">US$</th>`;
+  body.innerHTML = source.map(r => {
+    const name = r.provider || r.model || r.key_alias;
+    const cost = r.cost != null ? '$' + r.cost.toFixed(4) : '—';
+    return `<tr><td class="px-4 py-2">${escapeHtml(name)}</td><td class="px-4 py-2 text-right">${(r.calls||0).toLocaleString()}</td><td class="px-4 py-2 text-right">${(r.tokens||0).toLocaleString()}</td><td class="px-4 py-2 text-right">${cost}</td></tr>`;
+  }).join('');
+}
+function renderChart(daily) {
+  const ctx = document.getElementById('dailyChart').getContext('2d');
+  const labels = daily.map(d => d.day);
+  const tokens = daily.map(d => d.tokens || 0);
+  const costs = daily.map(d => d.cost || 0);
+  if (dailyChart) dailyChart.destroy();
+  dailyChart = new Chart(ctx, {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [
+        { label: 'Tokens', data: tokens, backgroundColor: 'rgba(59, 130, 246, 0.6)', borderColor: 'rgb(59, 130, 246)', borderWidth: 1, yAxisID: 'y' },
+        { label: 'Custo (US$)', data: costs, type: 'line', borderColor: 'rgb(34, 197, 94)', backgroundColor: 'rgba(34, 197, 94, 0.1)', borderWidth: 2, fill: false, yAxisID: 'y1', tension: 0.2 }
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      scales: {
+        y: { type: 'linear', position: 'left', beginAtZero: true, title: { display: true, text: 'Tokens' } },
+        y1: { type: 'linear', position: 'right', beginAtZero: true, title: { display: true, text: 'US$' }, grid: { drawOnChartArea: false } }
+      },
+      plugins: { legend: { position: 'top' } }
+    }
+  });
+}
+
+// ==== PRICING MODAL ====
+function openModal(id) { document.getElementById(id).classList.add('show'); if (id === 'pricingModal') renderPricingModal(); }
+function closeModal(id) { document.getElementById(id).classList.remove('show'); }
+function renderPricingModal() {
+  const body = document.getElementById('pricingBody');
+  body.innerHTML = Object.entries(pricingData).map(([pm, p]) => `
+    <tr data-pm="${escapeHtml(pm)}"><td class="px-4 py-2">${escapeHtml(pm)}</td><td class="px-4 py-2 text-right"><input class="price-input" type="number" step="0.01" value="${p.input ?? ''}" placeholder="—"></td><td class="px-4 py-2 text-right"><input class="price-output" type="number" step="0.01" value="${p.output ?? ''}" placeholder="—"></td><td class="px-4 py-2"><button class="btn btn-danger text-sm" onclick="deletePricingRow('${escapeHtml(pm)}')">🗑</button></td></tr>
+  `).join('') || '<tr><td colspan="4" class="px-4 py-4 text-center text-gray-500">Nenhum preço cadastrado</td></tr>';
+}
+function addPricingRow() {
+  const pm = prompt('Provedor/Modelo (ex: openai/gpt-4o):');
+  if (!pm) return;
+  pricingData[pm] = { input: null, output: null };
+  renderPricingModal();
+}
+function deletePricingRow(pm) { delete pricingData[pm]; renderPricingModal(); }
+
+// ==== KEYS MODAL ====
+function renderKeysTable() {
+  const body = document.getElementById('keysBody');
+  body.innerHTML = Object.entries(keysData).map(([alias, k]) => `
+    <tr><td class="px-4 py-2">${escapeHtml(alias)}</td><td class="px-4 py-2">${escapeHtml(k.provider)}</td><td class="px-4 py-2 monospace">${escapeHtml(k.key_hash)}</td><td class="px-4 py-2 text-center"><input type="checkbox" ${k.is_active ? 'checked' : ''} onchange="toggleKey('${escapeHtml(alias)}', 'is_active', this.checked)"></td><td class="px-4 py-2 text-center"><input type="radio" name="defaultKey" ${k.is_default ? 'checked' : ''} onchange="setDefaultKey('${escapeHtml(alias)}')"></td><td class="px-4 py-2 text-center"><button class="btn btn-secondary text-sm" onclick="testKey('${escapeHtml(alias)}')">Testar</button></td><td class="px-4 py-2 text-center"><button class="btn btn-danger text-sm" onclick="deleteKey('${escapeHtml(alias)}')">🗑</button></td></tr>
+  `).join('') || '<tr><td colspan="7" class="px-4 py-4 text-center text-gray-500">Nenhuma chave cadastrada</td></tr>';
+}
+async function addNvidiaKey() {
+  const alias = document.getElementById('nvidiaAlias').value.trim();
+  const key = document.getElementById('nvidiaKey').value.trim();
+  if (!alias || !key) return alert('Preencha ambos');
+  await api('/api/keys', { method: 'POST', body: JSON.stringify({ alias, provider: 'nvidia', base_url: 'https://integrate.api.nvidia.com/v1', key }) });
+  document.getElementById('nvidiaAlias').value = ''; document.getElementById('nvidiaKey').value = '';
+  await loadKeys();
+}
+async function addCustomKey() {
+  const alias = document.getElementById('customAlias').value.trim();
+  const base_url = document.getElementById('customBaseUrl').value.trim();
+  const key = document.getElementById('customKey').value.trim();
+  if (!alias || !base_url || !key) return alert('Preencha todos');
+  await api('/api/keys', { method: 'POST', body: JSON.stringify({ alias, provider: 'custom', base_url, key }) });
+  document.getElementById('customAlias').value = ''; document.getElementById('customBaseUrl').value = ''; document.getElementById('customKey').value = '';
+  await loadKeys();
+}
+async function toggleKey(alias, field, value) {
+  await api(`/api/keys/${alias}`, { method: 'PUT', body: JSON.stringify({ [field]: value }) });
+  await loadKeys();
+}
+async function setDefaultKey(alias) {
+  await api(`/api/keys/${alias}/default`, { method: 'POST' });
+  await loadKeys();
+}
+async function testKey(alias) {
+  const btn = event.target; btn.disabled = true; btn.textContent = 'Testando...';
+  const res = await api(`/api/keys/${alias}/test`, { method: 'POST' });
+  btn.disabled = false; btn.textContent = 'Testar';
+  alert(res.ok ? `OK (${res.status})` : `Falha: ${res.error || res.status}`);
+}
+async function deleteKey(alias) { if (!confirm('Apagar chave ' + alias + '?')) return; await api(`/api/keys/${alias}`, { method: 'DELETE' }); await loadKeys(); }
+
+// ==== UTIL ====
+function setActiveFilter(btn) { document.querySelectorAll('[data-range]').forEach(b => b.classList.toggle('active', b === btn)); }
+function setActiveTab(btn) { document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('active', b === btn)); }
+function showSaved() { const s = document.getElementById('usdbrlSaved'); s.classList.remove('hidden'); setTimeout(() => s.classList.add('hidden'), 1500); }
+function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+</script>
+</body>
+</html>

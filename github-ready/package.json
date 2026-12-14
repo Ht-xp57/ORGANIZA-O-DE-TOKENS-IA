@@ -1,0 +1,21 @@
+{
+  "name": "ai-cost-tracker",
+  "version": "1.0.0",
+  "description": "Local AI usage tracker with OpenAI-compatible proxy",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/*.test.js",
+    "import-opencode": "node scripts/import-opencode.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "sqlite3": "^5.1.7",
+    "cors": "^2.8.5"
+  },
+  "devDependencies": {
+    "supertest": "^7.0.0"
+  },
+  "type": "commonjs",
+  "engines": { "node": ">=20" }
+}
